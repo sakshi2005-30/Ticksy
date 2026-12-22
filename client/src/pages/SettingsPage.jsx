@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, RotateCcw, Trash2 } from "lucide-react";
+import { Check } from "lucide-react";
 import { getApiErrorMessage } from "../api/client";
 import PageHeader from "../components/ui/PageHeader";
 import { useAuth } from "../context/AuthContext";
@@ -9,10 +9,9 @@ const GOAL_OPTIONS = [2, 3, 4, 5, 6, 8];
 
 export default function SettingsPage() {
   const { user, updateProfile } = useAuth();
-  const { prefs, updatePrefs, sessions, clearSessions, restoreSampleSessions } =
-    useTimer();
+  const { sessions } = useTimer();
 
-  const [nameInput, setNameInput] = useState(user?.name || prefs.displayName || "");
+  const [nameInput, setNameInput] = useState(user?.name || "");
   const [savingProfile, setSavingProfile] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -20,12 +19,8 @@ export default function SettingsPage() {
   useEffect(() => {
     if (user?.name) {
       setNameInput(user.name);
-      updatePrefs({
-        displayName: user.name,
-        dailyGoalHours: user.dailyGoalHours ?? prefs.dailyGoalHours,
-      });
     }
-  }, [user?.name, user?.dailyGoalHours, updatePrefs, prefs.dailyGoalHours]);
+  }, [user?.name]);
 
   const showNotice = (message) => {
     setError("");
@@ -44,8 +39,7 @@ export default function SettingsPage() {
     setSavingProfile(true);
     setError("");
     try {
-      const updated = await updateProfile({ name: cleaned });
-      updatePrefs({ displayName: updated.name });
+      await updateProfile({ name: cleaned });
       showNotice("Profile saved.");
     } catch (err) {
       setError(getApiErrorMessage(err, "Could not update profile."));
@@ -58,24 +52,13 @@ export default function SettingsPage() {
     setError("");
     try {
       await updateProfile({ dailyGoalHours: hours });
-      updatePrefs({ dailyGoalHours: hours });
       showNotice(`Daily goal set to ${hours}h.`);
     } catch (err) {
       setError(getApiErrorMessage(err, "Could not update daily goal."));
     }
   };
 
-  const handleClear = () => {
-    clearSessions();
-    showNotice("All local sessions cleared.");
-  };
-
-  const handleRestore = () => {
-    restoreSampleSessions();
-    showNotice("Sample sessions restored.");
-  };
-
-  const activeGoal = user?.dailyGoalHours ?? prefs.dailyGoalHours;
+  const activeGoal = user?.dailyGoalHours ?? 4;
 
   return (
     <div className="mx-auto max-w-2xl space-y-6">
@@ -160,36 +143,16 @@ export default function SettingsPage() {
         </div>
       </section>
 
-      {/* Data preview controls */}
+      {/* Account sync info */}
       <section className="rounded-xl border border-line bg-surface p-6 shadow-card">
-        <h2 className="text-[15px] font-medium text-ink">Preview data</h2>
+        <h2 className="text-[15px] font-medium text-ink">Cloud sync</h2>
         <p className="mt-1 text-xs text-muted">
-          Currently showing{" "}
+          Connected to MongoDB. You currently have{" "}
           <span className="font-medium tabular-nums text-ink">
             {sessions.length}
           </span>{" "}
-          local {sessions.length === 1 ? "session" : "sessions"} stored in your browser. Sessions will move to MongoDB in the next step.
+          saved {sessions.length === 1 ? "session" : "sessions"} synced to your account.
         </p>
-
-        <div className="mt-5 flex flex-wrap gap-3">
-          <button
-            type="button"
-            onClick={handleRestore}
-            className="inline-flex items-center gap-2 rounded-lg border border-line-strong bg-surface px-4 py-2 text-xs font-medium text-ink transition-colors hover:bg-subtle"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            Restore sample sessions
-          </button>
-          <button
-            type="button"
-            onClick={handleClear}
-            disabled={sessions.length === 0}
-            className="inline-flex items-center gap-2 rounded-lg border border-clay/30 bg-clay-soft/60 px-4 py-2 text-xs font-medium text-clay transition-colors hover:bg-clay-soft disabled:opacity-50"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            Clear all sessions
-          </button>
-        </div>
       </section>
     </div>
   );

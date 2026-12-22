@@ -1,71 +1,73 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { createSampleSessions } from "../data/sampleSessions";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import api, { getApiErrorMessage } from "../api/client";
+import { useAuth } from "./AuthContext";
 import { isSameDay, startOfDay } from "../utils/time";
-
-const SESSIONS_KEY = "ticksy_sessions_v1";
-const PREFS_KEY = "ticksy_prefs_v1";
 
 const TimerContext = createContext(null);
 
-function loadInitialSessions() {
-  try {
-    const raw = localStorage.getItem(SESSIONS_KEY);
-    if (raw !== null) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed;
-    }
-  } catch {
-    // Fall back to sample sessions when storage is unavailable
-  }
-  return createSampleSessions();
-}
-
-function loadInitialPrefs() {
-  try {
-    const raw = localStorage.getItem(PREFS_KEY);
-    if (raw) {
-      return { displayName: "Sakshi", dailyGoalHours: 4, ...JSON.parse(raw) };
-    }
-  } catch {
-    // Ignore invalid stored preferences
-  }
-  return { displayName: "Sakshi", dailyGoalHours: 4 };
-}
-
 export function TimerProvider({ children }) {
-  const [sessions, setSessions] = useState(loadInitialSessions);
-  const [prefs, setPrefs] = useState(loadInitialPrefs);
+  const { user } = useAuth();
+
+  const [sessions, setSessions] = useState([]);
+  const [sessionsLoading, setSessionsLoading] = useState(false);
 
   const [description, setDescription] = useState("");
   const [status, setStatus] = useState("idle"); // idle | running | paused | stopped
   const [elapsedMs, setElapsedMs] = useState(0);
   const [startedAtIso, setStartedAtIso] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
 
   const segmentStartRef = useRef(null);
   const accumulatedMsRef = useRef(0);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(SESSIONS_KEY, JSON.stringify(sessions));
-    } catch {
-      // Ignore storage quota errors
+  const fetchSessions = useCallback(async () => {
+    if (!user) {
+      setSessions([]);
+      return;
     }
-  }, [sessions]);
+    setSessionsLoading(true);
+    try {
+      const res = await api.get("/sessions");
+      setSessions(res.data.sessions || []);
+    } catch {
+      // Keep current list on transient fetch failure
+    } finally {
+      setSessionsLoading(false);
+    }
+  }, [user]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
-    } catch {
-      // Ignore storage quota errors
+    if (user) {
+      fetchSessions();
+    } else {
+      setSessions([]);
+      segmentStartRef.current = null;
+      accumulatedMsRef.current = 0;
+      setElapsedMs(0);
+      setStartedAtIso(null);
+      setDescription("");
+      setStatus("idle");
+      setSaveError("");
     }
-  }, [prefs]);
+  }, [user, fetchSessions]);
 
   useEffect(() => {
     if (status !== "running") return undefined;
 
     const tick = () => {
       if (segmentStartRef.current !== null) {
-        setElapsedMs(accumulatedMsRef.current + (Date.now() - segmentStartRef.current));
+        setElapsedMs(
+          accumulatedMsRef.current + (Date.now() - segmentStartRef.current)
+        );
       }
     };
 
@@ -80,12 +82,14 @@ export function TimerProvider({ children }) {
     segmentStartRef.current = now;
     setStartedAtIso(new Date(now).toISOString());
     setElapsedMs(0);
+    setSaveError("");
     setStatus("running");
   }, []);
 
   const pause = useCallback(() => {
     if (status !== "running" || segmentStartRef.current === null) return;
-    const total = accumulatedMsRef.current + (Date.now() - segmentStartRef.current);
+    const total =
+      accumulatedMsRef.current + (Date.now() - segmentStartRef.current);
     accumulatedMsRef.current = total;
     segmentStartRef.current = null;
     setElapsedMs(total);
@@ -97,14 +101,6 @@ export function TimerProvider({ children }) {
     segmentStartRef.current = Date.now();
     setStatus("running");
   }, [status]);
-
-  const reset = useCallback(() => {
-    segmentStartRef.current = null;
-    accumulatedMsRef.current = 0;
-    setElapsedMs(0);
-    setStartedAtIso(null);
-    setStatus("idle");
-  }, []);
 
   const stop = useCallback(() => {
     if (status === "idle" || status === "stopped") return;
@@ -120,7 +116,16 @@ export function TimerProvider({ children }) {
     setStatus("stopped");
   }, [status]);
 
-  const save = useCallback(() => {
+  const reset = useCallback(() => {
+    segmentStartRef.current = null;
+    accumulatedMsRef.current = 0;
+    setElapsedMs(0);
+    setStartedAtIso(null);
+    setSaveError("");
+    setStatus("idle");
+  }, []);
+
+  const save = useCallback(async () => {
     const now = Date.now();
     const totalMs =
       status === "running" && segmentStartRef.current !== null
@@ -128,50 +133,53 @@ export function TimerProvider({ children }) {
         : accumulatedMsRef.current;
 
     const durationSec = Math.round(totalMs / 1000);
-    const saved =
-      durationSec >= 1
-        ? {
-            id: `s-${now}`,
-            label: description.trim() || "Focus session",
-            startedAt: startedAtIso || new Date(now - durationSec * 1000).toISOString(),
-            endedAt: new Date(now).toISOString(),
-            durationSec,
-          }
-        : null;
+    if (durationSec < 1) return null;
 
-    if (saved) {
-      setSessions((prev) => [saved, ...prev]);
+    setSaving(true);
+    setSaveError("");
+    try {
+      const res = await api.post("/sessions", {
+        label: description.trim() || "Focus session",
+        durationSec,
+        startedAt:
+          startedAtIso || new Date(now - durationSec * 1000).toISOString(),
+        endedAt: new Date(now).toISOString(),
+      });
+
+      const created = res.data.session;
+      setSessions((prev) => [created, ...prev]);
+
+      segmentStartRef.current = null;
+      accumulatedMsRef.current = 0;
+      setElapsedMs(0);
+      setStartedAtIso(null);
+      setDescription("");
+      setStatus("idle");
+
+      return created;
+    } catch (err) {
+      setSaveError(getApiErrorMessage(err, "Could not save session."));
+      return null;
+    } finally {
+      setSaving(false);
     }
-
-    segmentStartRef.current = null;
-    accumulatedMsRef.current = 0;
-    setElapsedMs(0);
-    setStartedAtIso(null);
-    setDescription("");
-    setStatus("idle");
-
-    return saved;
   }, [description, startedAtIso, status]);
 
-  const deleteSession = useCallback((id) => {
-    setSessions((prev) => prev.filter((item) => item.id !== id));
-  }, []);
-
-  const clearSessions = useCallback(() => {
-    setSessions([]);
-  }, []);
-
-  const restoreSampleSessions = useCallback(() => {
-    setSessions(createSampleSessions());
-  }, []);
-
-  const updatePrefs = useCallback((updates) => {
-    setPrefs((prev) => ({ ...prev, ...updates }));
-  }, []);
+  const deleteSession = useCallback(async (id) => {
+    try {
+      await api.delete(`/sessions/${id}`);
+      setSessions((prev) => prev.filter((item) => item.id !== id));
+    } catch {
+      // Refresh list if delete failed so UI matches server
+      fetchSessions();
+    }
+  }, [fetchSessions]);
 
   const stats = useMemo(() => {
     const now = new Date();
-    const weekStart = startOfDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6));
+    const weekStart = startOfDay(
+      new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6)
+    );
 
     let todaySec = 0;
     let todayCount = 0;
@@ -199,14 +207,25 @@ export function TimerProvider({ children }) {
     };
   }, [sessions]);
 
+  const prefs = useMemo(
+    () => ({
+      displayName: user?.name || "Sakshi",
+      dailyGoalHours: user?.dailyGoalHours ?? 4,
+    }),
+    [user]
+  );
+
   const value = useMemo(
     () => ({
       sessions,
+      sessionsLoading,
+      fetchSessions,
       prefs,
-      updatePrefs,
       description,
       setDescription,
       status,
+      saving,
+      saveError,
       elapsedMs,
       elapsedSec: Math.floor(elapsedMs / 1000),
       startedAtIso,
@@ -217,16 +236,17 @@ export function TimerProvider({ children }) {
       save,
       reset,
       deleteSession,
-      clearSessions,
-      restoreSampleSessions,
       stats,
     }),
     [
       sessions,
+      sessionsLoading,
+      fetchSessions,
       prefs,
-      updatePrefs,
       description,
       status,
+      saving,
+      saveError,
       elapsedMs,
       startedAtIso,
       start,
@@ -236,13 +256,13 @@ export function TimerProvider({ children }) {
       save,
       reset,
       deleteSession,
-      clearSessions,
-      restoreSampleSessions,
       stats,
     ]
   );
 
-  return <TimerContext.Provider value={value}>{children}</TimerContext.Provider>;
+  return (
+    <TimerContext.Provider value={value}>{children}</TimerContext.Provider>
+  );
 }
 
 export function useTimer() {

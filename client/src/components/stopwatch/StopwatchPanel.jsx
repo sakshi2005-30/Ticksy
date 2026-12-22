@@ -9,6 +9,8 @@ export default function StopwatchPanel({ variant = "compact" }) {
     description,
     setDescription,
     status,
+    saving,
+    saveError,
     elapsedMs,
     elapsedSec,
     start,
@@ -26,8 +28,8 @@ export default function StopwatchPanel({ variant = "compact" }) {
   const isPaused = status === "paused";
   const isStopped = status === "stopped";
 
-  const handleSave = () => {
-    const saved = save();
+  const handleSave = async () => {
+    const saved = await save();
     if (saved) {
       setLastSaved(saved);
     }
@@ -171,11 +173,11 @@ export default function StopwatchPanel({ variant = "compact" }) {
             <button
               type="button"
               onClick={handleSave}
-              disabled={elapsedSec < 1}
+              disabled={elapsedSec < 1 || saving}
               className="inline-flex items-center gap-2 rounded-lg bg-sage px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-sage-hover focus:outline-none focus:ring-2 focus:ring-sage/30 disabled:opacity-50"
             >
               <Check className="h-4 w-4" />
-              Save
+              {saving ? "Saving..." : "Save"}
             </button>
           </>
         )}
@@ -201,11 +203,11 @@ export default function StopwatchPanel({ variant = "compact" }) {
             <button
               type="button"
               onClick={handleSave}
-              disabled={elapsedSec < 1}
+              disabled={elapsedSec < 1 || saving}
               className="inline-flex items-center gap-2 rounded-lg border border-sage/40 bg-sage-soft px-4 py-2.5 text-sm font-medium text-sage transition-colors hover:bg-sage-soft/70 focus:outline-none focus:ring-2 focus:ring-sage/25 disabled:opacity-50"
             >
               <Check className="h-4 w-4" />
-              Save
+              {saving ? "Saving..." : "Save"}
             </button>
             <button
               type="button"
@@ -223,11 +225,11 @@ export default function StopwatchPanel({ variant = "compact" }) {
             <button
               type="button"
               onClick={handleSave}
-              disabled={elapsedSec < 1}
+              disabled={elapsedSec < 1 || saving}
               className="inline-flex items-center gap-2 rounded-lg bg-sage px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-sage-hover focus:outline-none focus:ring-2 focus:ring-sage/30 disabled:opacity-50"
             >
               <Check className="h-4 w-4" />
-              Save
+              {saving ? "Saving..." : "Save"}
             </button>
             <button
               type="button"
@@ -241,8 +243,13 @@ export default function StopwatchPanel({ variant = "compact" }) {
         )}
       </div>
 
-      {/* Subtle saved confirmation */}
-      {lastSaved && status === "idle" && (
+      {/* Subtle saved confirmation or error */}
+      {saveError && (
+        <p className={`mt-4 text-xs text-clay ${isFocus ? "text-center" : ""}`}>
+          {saveError}
+        </p>
+      )}
+      {lastSaved && status === "idle" && !saveError && (
         <p
           className={`mt-4 text-xs text-sage ${isFocus ? "text-center" : ""}`}
         >

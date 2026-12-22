@@ -1,12 +1,14 @@
-import { NavLink } from "react-router-dom";
+import { NavLink, useNavigate } from "react-router-dom";
 import {
   BarChart3,
   History,
   LayoutDashboard,
+  LogOut,
   Settings,
   Timer,
   X,
 } from "lucide-react";
+import { useAuth } from "../../context/AuthContext";
 import { useTimer } from "../../context/TimerContext";
 import { formatDuration, formatHMS } from "../../utils/time";
 
@@ -41,9 +43,23 @@ export function TicksyMark({ className = "h-7 w-7" }) {
 }
 
 export default function Sidebar({ mobileOpen, onClose }) {
+  const { user, logout } = useAuth();
   const { status, elapsedSec, stats, prefs } = useTimer();
-  const goalSec = Math.max(1, prefs.dailyGoalHours) * 3600;
+  const navigate = useNavigate();
+  const dailyGoalHours = user?.dailyGoalHours ?? prefs.dailyGoalHours;
+  const goalSec = Math.max(1, dailyGoalHours) * 3600;
   const progressPct = Math.min(100, Math.round((stats.todaySec / goalSec) * 100));
+
+  const handleLogout = async () => {
+    try {
+      await logout();
+      onClose?.();
+      navigate("/login", { replace: true });
+    } catch {
+      // Ignore logout network error and still redirect
+      navigate("/login", { replace: true });
+    }
+  };
 
   const sidebarContent = (
     <div className="flex h-full flex-col bg-surface border-r border-line">
@@ -144,7 +160,7 @@ export default function Sidebar({ mobileOpen, onClose }) {
             <span className="text-muted">Today</span>
             <span className="font-medium tabular-nums text-ink">
               {formatDuration(stats.todaySec)}{" "}
-              <span className="font-normal text-muted">/ {prefs.dailyGoalHours}h</span>
+              <span className="font-normal text-muted">/ {dailyGoalHours}h</span>
             </span>
           </div>
           <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-subtle">
@@ -154,6 +170,26 @@ export default function Sidebar({ mobileOpen, onClose }) {
             />
           </div>
         </div>
+
+        {user && (
+          <div className="mt-4 flex items-center justify-between gap-2 border-t border-line pt-3.5 px-1">
+            <div className="min-w-0">
+              <p className="truncate text-xs font-medium text-ink">
+                {user.name}
+              </p>
+              <p className="truncate text-[11px] text-muted">{user.email}</p>
+            </div>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="shrink-0 rounded-md p-1.5 text-muted transition-colors hover:bg-subtle hover:text-ink"
+              title="Log out"
+              aria-label="Log out"
+            >
+              <LogOut className="h-4 w-4" strokeWidth={1.75} />
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

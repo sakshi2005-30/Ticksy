@@ -1,33 +1,68 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, RotateCcw, Trash2 } from "lucide-react";
+import { getApiErrorMessage } from "../api/client";
 import PageHeader from "../components/ui/PageHeader";
+import { useAuth } from "../context/AuthContext";
 import { useTimer } from "../context/TimerContext";
 
 const GOAL_OPTIONS = [2, 3, 4, 5, 6, 8];
 
 export default function SettingsPage() {
+  const { user, updateProfile } = useAuth();
   const { prefs, updatePrefs, sessions, clearSessions, restoreSampleSessions } =
     useTimer();
 
-  const [nameInput, setNameInput] = useState(prefs.displayName || "");
+  const [nameInput, setNameInput] = useState(user?.name || prefs.displayName || "");
+  const [savingProfile, setSavingProfile] = useState(false);
   const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (user?.name) {
+      setNameInput(user.name);
+      updatePrefs({
+        displayName: user.name,
+        dailyGoalHours: user.dailyGoalHours ?? prefs.dailyGoalHours,
+      });
+    }
+  }, [user?.name, user?.dailyGoalHours, updatePrefs, prefs.dailyGoalHours]);
 
   const showNotice = (message) => {
+    setError("");
     setNotice(message);
     window.setTimeout(() => setNotice(""), 2600);
   };
 
-  const handleSaveProfile = (e) => {
+  const handleSaveProfile = async (e) => {
     e.preventDefault();
-    const cleaned = nameInput.trim() || "Sakshi";
-    setNameInput(cleaned);
-    updatePrefs({ displayName: cleaned });
-    showNotice("Profile preferences saved.");
+    const cleaned = nameInput.trim();
+    if (!cleaned) {
+      setError("Display name cannot be empty.");
+      return;
+    }
+
+    setSavingProfile(true);
+    setError("");
+    try {
+      const updated = await updateProfile({ name: cleaned });
+      updatePrefs({ displayName: updated.name });
+      showNotice("Profile saved.");
+    } catch (err) {
+      setError(getApiErrorMessage(err, "Could not update profile."));
+    } finally {
+      setSavingProfile(false);
+    }
   };
 
-  const handleGoalChange = (hours) => {
-    updatePrefs({ dailyGoalHours: hours });
-    showNotice(`Daily goal set to ${hours}h.`);
+  const handleGoalChange = async (hours) => {
+    setError("");
+    try {
+      await updateProfile({ dailyGoalHours: hours });
+      updatePrefs({ dailyGoalHours: hours });
+      showNotice(`Daily goal set to ${hours}h.`);
+    } catch (err) {
+      setError(getApiErrorMessage(err, "Could not update daily goal."));
+    }
   };
 
   const handleClear = () => {
@@ -40,11 +75,13 @@ export default function SettingsPage() {
     showNotice("Sample sessions restored.");
   };
 
+  const activeGoal = user?.dailyGoalHours ?? prefs.dailyGoalHours;
+
   return (
     <div className="mx-auto max-w-2xl space-y-6">
       <PageHeader
         title="Settings"
-        subtitle="Workspace preferences and local preview controls."
+        subtitle="Account preferences and workspace defaults."
         action={
           notice && (
             <span className="inline-flex items-center gap-1.5 rounded-md bg-sage-soft px-3 py-1.5 text-xs font-medium text-sage">
@@ -55,11 +92,17 @@ export default function SettingsPage() {
         }
       />
 
+      {error && (
+        <div className="rounded-lg border border-clay/30 bg-clay-soft px-4 py-2.5 text-xs text-clay">
+          {error}
+        </div>
+      )}
+
       {/* Profile section */}
       <section className="rounded-xl border border-line bg-surface p-6 shadow-card">
         <h2 className="text-[15px] font-medium text-ink">Profile</h2>
         <p className="mt-1 text-xs text-muted">
-          Display name used across your workspace (syncs with your account once authentication is connected).
+          Signed in as <span className="font-medium text-ink">{user?.email}</span>
         </p>
 
         <form onSubmit={handleSaveProfile} className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-end">
@@ -81,9 +124,10 @@ export default function SettingsPage() {
           </div>
           <button
             type="submit"
-            className="rounded-lg bg-sage px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-sage-hover"
+            disabled={savingProfile}
+            className="rounded-lg bg-sage px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-sage-hover disabled:opacity-60"
           >
-            Save
+            {savingProfile ? "Saving..." : "Save"}
           </button>
         </form>
       </section>
@@ -97,7 +141,7 @@ export default function SettingsPage() {
 
         <div className="mt-5 flex flex-wrap gap-2">
           {GOAL_OPTIONS.map((hours) => {
-            const active = prefs.dailyGoalHours === hours;
+            const active = activeGoal === hours;
             return (
               <button
                 key={hours}
@@ -124,7 +168,7 @@ export default function SettingsPage() {
           <span className="font-medium tabular-nums text-ink">
             {sessions.length}
           </span>{" "}
-          local {sessions.length === 1 ? "session" : "sessions"} stored in your browser. Use these controls to inspect empty states or reload sample data.
+          local {sessions.length === 1 ? "session" : "sessions"} stored in your browser. Sessions will move to MongoDB in the next step.
         </p>
 
         <div className="mt-5 flex flex-wrap gap-3">
@@ -147,11 +191,6 @@ export default function SettingsPage() {
           </button>
         </div>
       </section>
-
-      {/* Subtle status note */}
-      <p className="px-1 text-xs text-muted">
-        Frontend preview mode: backend authentication, MongoDB persistence, and live analytics endpoints will be connected next.
-      </p>
     </div>
   );
 }
